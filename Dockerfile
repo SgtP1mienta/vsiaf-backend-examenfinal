@@ -1,8 +1,9 @@
-# Etapa 1: Compilar el proyecto con Gradle
-FROM gradle:8.10-jdk21 AS build
+# Etapa 1: Compilar usando el Gradle Wrapper del proyecto
+FROM eclipse-temurin:21-jdk AS build
 WORKDIR /app
 COPY . .
-RUN gradle clean bootJar -x test
+RUN sed -i 's/\r$//' gradlew && chmod +x gradlew
+RUN ./gradlew clean bootJar -x test --no-daemon
 
 # Etapa 2: Ejecutar el .jar generado
 FROM eclipse-temurin:21-jre-alpine
