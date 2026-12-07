@@ -1,6 +1,8 @@
 package com.mamaniazurduyjosefelipe.examen_final_ufv.controller;
 
 import io.swagger.v3.oas.annotations.Operation;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.ArrayList;
@@ -33,6 +35,83 @@ public class VsiafModulosController {
         activo.putIfAbsent("estadoRegistro", "ELABORADO");
         activos.add(activo);
         return activo;
+    }
+    @Operation(summary = "Modificar activo fijo por código", tags = {"1. Activos Fijos"})
+    @PutMapping("/activos/{codigo}")
+    public ResponseEntity<?> actualizarActivo(@PathVariable String codigo, @RequestBody Map<String, Object> datos) {
+        for (int i = 0; i < activos.size(); i++) {
+            Map<String, Object> a = (Map<String, Object>) activos.get(i);
+            if (codigo.equalsIgnoreCase(String.valueOf(a.get("codigo")))) {
+                String estado = String.valueOf(a.getOrDefault("estadoRegistro", "ELABORADO"));
+                if ("BAJA".equalsIgnoreCase(estado)) {
+                    return ResponseEntity.badRequest().body(Map.of("error", "No se puede modificar un activo dado de BAJA."));
+                }
+                if ("APROBADO".equalsIgnoreCase(estado)) {
+                    // En APROBADO solo se actualizan campos literales
+                    a.put("descripcion", datos.get("descripcion"));
+                    a.put("estadoActivo", datos.get("estadoActivo"));
+                    a.put("observaciones", datos.get("observaciones"));
+                    a.put("codigoAdi", datos.get("codigoAdi"));
+                    a.put("idBien", datos.get("idBien"));
+                    a.put("nroConvenio", datos.get("nroConvenio"));
+                } else {
+                    datos.put("codigo", a.get("codigo"));
+                    activos.set(i, datos);
+                }
+                return ResponseEntity.ok(activos.get(i));
+            }
+        }
+        return ResponseEntity.notFound().build();
+    }
+
+    @Operation(summary = "Aprobar activo fijo (pasa de ELABORADO a APROBADO)", tags = {"1. Activos Fijos"})
+    @PutMapping("/activos/{codigo}/aprobar")
+    public ResponseEntity<?> aprobarActivo(@PathVariable String codigo) {
+        for (Object obj : activos) {
+            Map<String, Object> a = (Map<String, Object>) obj;
+            if (codigo.equalsIgnoreCase(String.valueOf(a.get("codigo")))) {
+                if ("BAJA".equalsIgnoreCase(String.valueOf(a.get("estadoRegistro")))) {
+                    return ResponseEntity.badRequest().body(Map.of("error", "No se puede aprobar un activo en BAJA."));
+                }
+                a.put("estadoRegistro", "APROBADO");
+                return ResponseEntity.ok(a);
+            }
+        }
+        return ResponseEntity.notFound().build();
+    }
+
+    @Operation(summary = "Transferir activo fijo a otra oficina y responsable", tags = {"1. Activos Fijos"})
+    @PutMapping("/activos/{codigo}/transferir")
+    public ResponseEntity<?> transferirActivo(@PathVariable String codigo, @RequestBody Map<String, Object> destino) {
+        for (Object obj : activos) {
+            Map<String, Object> a = (Map<String, Object>) obj;
+            if (codigo.equalsIgnoreCase(String.valueOf(a.get("codigo")))) {
+                if ("BAJA".equalsIgnoreCase(String.valueOf(a.get("estadoRegistro")))) {
+                    return ResponseEntity.badRequest().body(Map.of("error", "No se puede transferir un activo en BAJA."));
+                }
+                a.put("oficinaCodigo", destino.get("nuevaOficinaCodigo"));
+                a.put("responsableCodigo", destino.get("nuevoResponsableCodigo"));
+                return ResponseEntity.ok(a);
+            }
+        }
+        return ResponseEntity.notFound().build();
+    }
+
+    @Operation(summary = "Eliminar activo fijo (solo si está en ELABORADO)", tags = {"1. Activos Fijos"})
+    @DeleteMapping("/activos/{codigo}")
+    public ResponseEntity<?> eliminarActivo(@PathVariable String codigo) {
+        for (int i = 0; i < activos.size(); i++) {
+            Map<String, Object> a = (Map<String, Object>) activos.get(i);
+            if (codigo.equalsIgnoreCase(String.valueOf(a.get("codigo")))) {
+                String estado = String.valueOf(a.getOrDefault("estadoRegistro", "ELABORADO"));
+                if (!"ELABORADO".equalsIgnoreCase(estado)) {
+                    return ResponseEntity.badRequest().body(Map.of("error", "Solo se pueden eliminar activos en estado ELABORADO."));
+                }
+                activos.remove(i);
+                return ResponseEntity.ok(Map.of("mensaje", "Activo eliminado correctamente."));
+            }
+        }
+        return ResponseEntity.notFound().build();
     }
 
     // 2. GRUPOS Y AUXILIARES
@@ -112,15 +191,108 @@ public class VsiafModulosController {
     // 7. ADMINISTRAR UNIDAD
     @Operation(summary = "Listar Unidades Administrativas", tags = {"7. Administrar Unidad"})
     @GetMapping("/unidades")
-    public List listarUnidades() {
-        return unidades;
+    public ResponseEntity<List> listarUnidades() {
+        return ResponseEntity.ok(unidades);
     }
 
     @Operation(summary = "Registrar Unidad Administrativa", tags = {"7. Administrar Unidad"})
     @PostMapping("/unidades")
-    public Map crearUnidad(@RequestBody Map unidad) {
+    public ResponseEntity<?> crearUnidad(@RequestBody Map<String, Object> unidad) {
+        String codigo = String.valueOf(unidad.getOrDefault("codigo", "")).trim().toUpperCase();
+        String descripcion = String.valueOf(unidad.getOrDefault("descripcion", "")).trim().toUpperCase();
+
+        if (codigo.isEmpty() || descripcion.isEmpty()) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "El código y la descripción de la unidad son obligatorios."));
+        }
+
+        // Validar duplicado por código o descripción
+        boolean existe = unidades.stream().anyMatch(u -> {
+            Map<?, ?> item = (Map<?, ?>) u;
+            String codExistente = String.valueOf(item.get("codigo")).trim().toUpperCase();
+            String descExistente = String.valueOf(item.get("descripcion")).trim().toUpperCase();
+            return codExistente.equals(codigo) || descExistente.equals(descripcion);
+        });
+
+        if (existe) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("error", "Ya existe la unidad con ese código o descripción."));
+        }
+
+        unidad.put("codigo", codigo);
+        unidad.put("descripcion", descripcion);
         unidades.add(unidad);
-        return unidad;
+        return ResponseEntity.status(HttpStatus.CREATED).body(unidad);
+    }
+
+    @Operation(summary = "Actualizar Unidad Administrativa", tags = {"7. Administrar Unidad"})
+    @PutMapping("/unidades/{codigoActual}")
+    public ResponseEntity<?> actualizarUnidad(
+            @PathVariable String codigoActual,
+            @RequestBody Map<String, Object> datos) {
+
+        String codBuscar = codigoActual.trim().toUpperCase();
+        String nuevoCodigo = String.valueOf(datos.getOrDefault("codigo", codBuscar)).trim().toUpperCase();
+        String nuevaDesc = String.valueOf(datos.getOrDefault("descripcion", "")).trim().toUpperCase();
+
+        if (nuevoCodigo.isEmpty() || nuevaDesc.isEmpty()) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "El código y la descripción de la unidad son obligatorios."));
+        }
+
+        // 1. Buscar la unidad que se quiere editar
+        Map<String, Object> unidadEncontrada = null;
+        for (Object obj : unidades) {
+            Map<String, Object> item = (Map<String, Object>) obj;
+            if (String.valueOf(item.get("codigo")).trim().toUpperCase().equals(codBuscar)) {
+                unidadEncontrada = item;
+                break;
+            }
+        }
+
+        if (unidadEncontrada == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(Map.of("error", "No se encontró la unidad con código: " + codBuscar));
+        }
+
+        // 2. Validar que el nuevo código o descripción no pertenezca a OTRA unidad
+        final Map<String, Object> actual = unidadEncontrada;
+        boolean duplicado = unidades.stream().anyMatch(u -> {
+            if (u == actual) return false; // ignora la misma unidad que se está editando
+            Map<?, ?> item = (Map<?, ?>) u;
+            String codExistente = String.valueOf(item.get("codigo")).trim().toUpperCase();
+            String descExistente = String.valueOf(item.get("descripcion")).trim().toUpperCase();
+            return codExistente.equals(nuevoCodigo) || descExistente.equals(nuevaDesc);
+        });
+
+        if (duplicado) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("error", "Ya existe la unidad con ese código o descripción."));
+        }
+
+        // 3. Actualizar campos
+        unidadEncontrada.putAll(datos);
+        unidadEncontrada.put("codigo", nuevoCodigo);
+        unidadEncontrada.put("descripcion", nuevaDesc);
+
+        return ResponseEntity.ok(unidadEncontrada);
+    }
+
+    @Operation(summary = "Eliminar Unidad Administrativa", tags = {"7. Administrar Unidad"})
+    @DeleteMapping("/unidades/{codigo}")
+    public ResponseEntity<?> eliminarUnidad(@PathVariable String codigo) {
+        String codBuscar = codigo.trim().toUpperCase();
+        boolean eliminado = unidades.removeIf(u -> {
+            Map<?, ?> item = (Map<?, ?>) u;
+            return String.valueOf(item.get("codigo")).trim().toUpperCase().equals(codBuscar);
+        });
+
+        if (!eliminado) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(Map.of("error", "No se encontró la unidad con código: " + codBuscar));
+        }
+
+        return ResponseEntity.ok(Map.of("mensaje", "Unidad " + codBuscar + " eliminada correctamente."));
     }
 
     // 8. LOCALIZACIÓN BD
