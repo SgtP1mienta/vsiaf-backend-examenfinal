@@ -5,7 +5,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -21,6 +24,7 @@ public class VsiafModulosController {
     private final List usuarios = new ArrayList();
     private final List respaldos = new ArrayList();
     private final List unidades = new ArrayList();
+    private final List transferencias = new ArrayList();
 
     // 1. ACTIVOS FIJOS
     @Operation(
@@ -40,7 +44,7 @@ public class VsiafModulosController {
     ) {
         List resultado = new ArrayList();
         for (Object obj : activos) {
-            Map<String, Object> a = (Map<String, Object>) obj;
+            Map a = (Map) obj;
 
             if (grupoCodigo != null && !grupoCodigo.isBlank()
                     && !grupoCodigo.equalsIgnoreCase(String.valueOf(a.get("grupoCodigo")))) {
@@ -86,10 +90,29 @@ public class VsiafModulosController {
         return resultado;
     }
 
+    @Operation(summary = "Listar historial de transferencias de activos", tags = {"1. Activos Fijos"})
+    @GetMapping("/activos/transferencias")
+    public List listarTransferencias() {
+        return transferencias;
+    }
+
     @Operation(summary = "Listar todos los activos fijos", tags = {"1. Activos Fijos"})
     @GetMapping("/activos")
     public List listarActivos() {
         return activos;
+    }
+
+    @Operation(summary = "Obtener un activo fijo por código", tags = {"1. Activos Fijos"})
+    @GetMapping("/activos/{codigo}")
+    public ResponseEntity<?> obtenerActivoPorCodigo(@PathVariable String codigo) {
+        for (Object obj : activos) {
+            Map a = (Map) obj;
+            if (codigo.equalsIgnoreCase(String.valueOf(a.get("codigo")))) {
+                return ResponseEntity.ok(a);
+            }
+        }
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(Map.of("error", "No se encontró el activo con código: " + codigo));
     }
 
     @Operation(summary = "Registrar nuevo activo fijo (Estado ELABORADO)", tags = {"1. Activos Fijos"})
@@ -100,18 +123,51 @@ public class VsiafModulosController {
         return activo;
     }
 
+    @Operation(summary = "Duplicar activo fijo con un nuevo código", tags = {"1. Activos Fijos"})
+    @PostMapping("/activos/{codigo}/duplicar")
+    public ResponseEntity<?> duplicarActivo(@PathVariable String codigo, @RequestBody Map datos) {
+        String nuevoCodigo = String.valueOf(datos.getOrDefault("nuevoCodigo", "")).trim();
+        if (nuevoCodigo.isEmpty() || nuevoCodigo.length() > 15) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "El nuevo código es obligatorio y debe tener máximo 15 caracteres."));
+        }
+
+        for (Object obj : activos) {
+            Map a = (Map) obj;
+            if (nuevoCodigo.equalsIgnoreCase(String.valueOf(a.get("codigo")))) {
+                return ResponseEntity.status(HttpStatus.CONFLICT)
+                        .body(Map.of("error", "Ya existe un activo con el código: " + nuevoCodigo));
+            }
+        }
+
+        for (Object obj : activos) {
+            Map original = (Map) obj;
+            if (codigo.equalsIgnoreCase(String.valueOf(original.get("codigo")))) {
+                Map copia = new HashMap(original);
+                copia.put("codigo", nuevoCodigo);
+                copia.put("estadoRegistro", "ELABORADO");
+                copia.remove("fechaBaja");
+                copia.remove("motivoBaja");
+                activos.add(copia);
+                return ResponseEntity.status(HttpStatus.CREATED).body(copia);
+            }
+        }
+
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(Map.of("error", "No se encontró el activo original con código: " + codigo));
+    }
+
     @Operation(summary = "Modificar activo fijo por código", tags = {"1. Activos Fijos"})
     @PutMapping("/activos/{codigo}")
-    public ResponseEntity<?> actualizarActivo(@PathVariable String codigo, @RequestBody Map<String, Object> datos) {
+    public ResponseEntity<?> actualizarActivo(@PathVariable String codigo, @RequestBody Map datos) {
         for (int i = 0; i < activos.size(); i++) {
-            Map<String, Object> a = (Map<String, Object>) activos.get(i);
+            Map a = (Map) activos.get(i);
             if (codigo.equalsIgnoreCase(String.valueOf(a.get("codigo")))) {
                 String estado = String.valueOf(a.getOrDefault("estadoRegistro", "ELABORADO"));
                 if ("BAJA".equalsIgnoreCase(estado)) {
                     return ResponseEntity.badRequest().body(Map.of("error", "No se puede modificar un activo dado de BAJA."));
                 }
                 if ("APROBADO".equalsIgnoreCase(estado)) {
-                    // En APROBADO solo se actualizan campos literales
                     a.put("descripcion", datos.get("descripcion"));
                     a.put("estadoActivo", datos.get("estadoActivo"));
                     a.put("observaciones", datos.get("observaciones"));
@@ -132,7 +188,7 @@ public class VsiafModulosController {
     @PutMapping("/activos/{codigo}/aprobar")
     public ResponseEntity<?> aprobarActivo(@PathVariable String codigo) {
         for (Object obj : activos) {
-            Map<String, Object> a = (Map<String, Object>) obj;
+            Map a = (Map) obj;
             if (codigo.equalsIgnoreCase(String.valueOf(a.get("codigo")))) {
                 if ("BAJA".equalsIgnoreCase(String.valueOf(a.get("estadoRegistro")))) {
                     return ResponseEntity.badRequest().body(Map.of("error", "No se puede aprobar un activo en BAJA."));
@@ -144,28 +200,117 @@ public class VsiafModulosController {
         return ResponseEntity.notFound().build();
     }
 
-    @Operation(summary = "Transferir activo fijo a otra oficina y responsable", tags = {"1. Activos Fijos"})
-    @PutMapping("/activos/{codigo}/transferir")
-    public ResponseEntity<?> transferirActivo(@PathVariable String codigo, @RequestBody Map<String, Object> destino) {
+    @Operation(summary = "Dar de baja un activo fijo", tags = {"1. Activos Fijos"})
+    @PutMapping("/activos/{codigo}/baja")
+    public ResponseEntity<?> darDeBajaActivo(@PathVariable String codigo, @RequestBody(required = false) Map datos) {
         for (Object obj : activos) {
-            Map<String, Object> a = (Map<String, Object>) obj;
+            Map a = (Map) obj;
             if (codigo.equalsIgnoreCase(String.valueOf(a.get("codigo")))) {
                 if ("BAJA".equalsIgnoreCase(String.valueOf(a.get("estadoRegistro")))) {
-                    return ResponseEntity.badRequest().body(Map.of("error", "No se puede transferir un activo en BAJA."));
+                    return ResponseEntity.badRequest().body(Map.of("error", "El activo ya se encuentra dado de BAJA."));
                 }
-                a.put("oficinaCodigo", destino.get("nuevaOficinaCodigo"));
-                a.put("responsableCodigo", destino.get("nuevoResponsableCodigo"));
+                String motivo = (datos != null && datos.get("motivo") != null)
+                        ? String.valueOf(datos.get("motivo"))
+                        : "Baja registrada desde API";
+                String fecha = (datos != null && datos.get("fechaBaja") != null)
+                        ? String.valueOf(datos.get("fechaBaja"))
+                        : LocalDate.now().toString();
+
+                a.put("estadoRegistro", "BAJA");
+                a.put("motivoBaja", motivo);
+                a.put("fechaBaja", fecha);
                 return ResponseEntity.ok(a);
             }
         }
         return ResponseEntity.notFound().build();
     }
 
+    @Operation(summary = "Transferir activo fijo (oficina, responsable y opcionalmente unidad/auxiliar)", tags = {"1. Activos Fijos"})
+    @PutMapping("/activos/{codigo}/transferir")
+    public ResponseEntity<?> transferirActivo(@PathVariable String codigo, @RequestBody Map destino) {
+        for (Object obj : activos) {
+            Map a = (Map) obj;
+            if (codigo.equalsIgnoreCase(String.valueOf(a.get("codigo")))) {
+                if ("BAJA".equalsIgnoreCase(String.valueOf(a.get("estadoRegistro")))) {
+                    return ResponseEntity.badRequest().body(Map.of("error", "No se puede transferir un activo en BAJA."));
+                }
+
+                Map registroHistorial = new LinkedHashMap();
+                registroHistorial.put("fecha", LocalDate.now().toString());
+                registroHistorial.put("codigoActivo", a.get("codigo"));
+                registroHistorial.put("descripcion", a.get("descripcion"));
+                registroHistorial.put("unidadAnterior", a.getOrDefault("unidadCodigo", ""));
+                registroHistorial.put("oficinaAnterior", a.get("oficinaCodigo"));
+                registroHistorial.put("responsableAnterior", a.get("responsableCodigo"));
+
+                if (destino.get("nuevaUnidad") != null && !String.valueOf(destino.get("nuevaUnidad")).isBlank()) {
+                    a.put("unidadCodigo", destino.get("nuevaUnidad"));
+                }
+                if (destino.get("nuevoAuxiliarCodigo") != null) {
+                    a.put("auxiliarCodigo", destino.get("nuevoAuxiliarCodigo"));
+                }
+                if (destino.get("nuevaOficinaCodigo") != null) {
+                    a.put("oficinaCodigo", destino.get("nuevaOficinaCodigo"));
+                }
+                if (destino.get("nuevoResponsableCodigo") != null) {
+                    a.put("responsableCodigo", destino.get("nuevoResponsableCodigo"));
+                }
+
+                registroHistorial.put("unidadNueva", a.getOrDefault("unidadCodigo", ""));
+                registroHistorial.put("oficinaNueva", a.get("oficinaCodigo"));
+                registroHistorial.put("responsableNuevo", a.get("responsableCodigo"));
+                transferencias.add(0, registroHistorial);
+
+                return ResponseEntity.ok(a);
+            }
+        }
+        return ResponseEntity.notFound().build();
+    }
+
+    @Operation(summary = "Calcular actualización UFV y depreciación de un activo", tags = {"1. Activos Fijos"})
+    @GetMapping("/activos/{codigo}/depreciacion")
+    public ResponseEntity<?> calcularDepreciacion(
+            @PathVariable String codigo,
+            @RequestParam double ufvFinal,
+            @RequestParam(required = false) String fechaCalculo
+    ) {
+        for (Object obj : activos) {
+            Map a = (Map) obj;
+            if (codigo.equalsIgnoreCase(String.valueOf(a.get("codigo")))) {
+                double costoInicial = Double.parseDouble(String.valueOf(a.getOrDefault("costoInicial", 0)));
+                double ufvInicial = Double.parseDouble(String.valueOf(a.getOrDefault("indiceUfv", ufvFinal)));
+                double depAcuInicial = Double.parseDouble(String.valueOf(a.getOrDefault("depAcuInicial", 0)));
+                double porcentajeDep = Double.parseDouble(String.valueOf(a.getOrDefault("porcentajeDepreciacion", 0)));
+
+                double factorActual = (ufvInicial > 0) ? (ufvFinal / ufvInicial) : 1.0;
+                double valorActual = Math.round(costoInicial * factorActual * 100.0) / 100.0;
+                double depGestion = Math.round(valorActual * (porcentajeDep / 100.0) * 100.0) / 100.0;
+                double depAcumulada = Math.round((depAcuInicial * factorActual + depGestion) * 100.0) / 100.0;
+                double valorNeto = Math.max(0.0, Math.round((valorActual - depAcumulada) * 100.0) / 100.0);
+
+                Map resultado = new LinkedHashMap();
+                resultado.put("codigo", a.get("codigo"));
+                resultado.put("fechaCalculo", fechaCalculo != null ? fechaCalculo : LocalDate.now().toString());
+                resultado.put("ufvInicial", ufvInicial);
+                resultado.put("ufvFinal", ufvFinal);
+                resultado.put("factorActual", Math.round(factorActual * 1000000.0) / 1000000.0);
+                resultado.put("valorActual", valorActual);
+                resultado.put("depGestion", depGestion);
+                resultado.put("depAcumulada", depAcumulada);
+                resultado.put("valorNeto", valorNeto);
+
+                return ResponseEntity.ok(resultado);
+            }
+        }
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(Map.of("error", "No se encontró el activo con código: " + codigo));
+    }
+
     @Operation(summary = "Eliminar activo fijo (solo si está en ELABORADO)", tags = {"1. Activos Fijos"})
     @DeleteMapping("/activos/{codigo}")
     public ResponseEntity<?> eliminarActivo(@PathVariable String codigo) {
         for (int i = 0; i < activos.size(); i++) {
-            Map<String, Object> a = (Map<String, Object>) activos.get(i);
+            Map a = (Map) activos.get(i);
             if (codigo.equalsIgnoreCase(String.valueOf(a.get("codigo")))) {
                 String estado = String.valueOf(a.getOrDefault("estadoRegistro", "ELABORADO"));
                 if (!"ELABORADO".equalsIgnoreCase(estado)) {
