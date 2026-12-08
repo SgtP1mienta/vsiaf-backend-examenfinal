@@ -23,6 +23,69 @@ public class VsiafModulosController {
     private final List unidades = new ArrayList();
 
     // 1. ACTIVOS FIJOS
+    @Operation(
+            summary = "Buscar o filtrar activos fijos",
+            description = "Filtra activos por grupo contable, auxiliar, oficina, responsable, código, costo inicial o estado de registro.",
+            tags = {"1. Activos Fijos"}
+    )
+    @GetMapping("/activos/buscar")
+    public List buscarActivos(
+            @RequestParam(required = false) String grupoCodigo,
+            @RequestParam(required = false) String auxiliarCodigo,
+            @RequestParam(required = false) String oficinaCodigo,
+            @RequestParam(required = false) String responsableCodigo,
+            @RequestParam(required = false) String codigo,
+            @RequestParam(required = false) Double costo,
+            @RequestParam(required = false) String estadoRegistro
+    ) {
+        List resultado = new ArrayList();
+        for (Object obj : activos) {
+            Map<String, Object> a = (Map<String, Object>) obj;
+
+            if (grupoCodigo != null && !grupoCodigo.isBlank()
+                    && !grupoCodigo.equalsIgnoreCase(String.valueOf(a.get("grupoCodigo")))) {
+                continue;
+            }
+            if (auxiliarCodigo != null && !auxiliarCodigo.isBlank()
+                    && !auxiliarCodigo.equalsIgnoreCase(String.valueOf(a.get("auxiliarCodigo")))) {
+                continue;
+            }
+            if (oficinaCodigo != null && !oficinaCodigo.isBlank()
+                    && !oficinaCodigo.equalsIgnoreCase(String.valueOf(a.get("oficinaCodigo")))) {
+                continue;
+            }
+            if (responsableCodigo != null && !responsableCodigo.isBlank()
+                    && !responsableCodigo.equalsIgnoreCase(String.valueOf(a.get("responsableCodigo")))) {
+                continue;
+            }
+            if (codigo != null && !codigo.isBlank()) {
+                String codActual = String.valueOf(a.getOrDefault("codigo", "")).toLowerCase();
+                if (!codActual.contains(codigo.toLowerCase())) {
+                    continue;
+                }
+            }
+            if (costo != null) {
+                try {
+                    double costoActual = Double.parseDouble(String.valueOf(a.get("costoInicial")));
+                    if (Double.compare(costoActual, costo) != 0) {
+                        continue;
+                    }
+                } catch (Exception e) {
+                    continue;
+                }
+            }
+            if (estadoRegistro != null && !estadoRegistro.isBlank()) {
+                String estActual = String.valueOf(a.getOrDefault("estadoRegistro", "ELABORADO"));
+                if (!estadoRegistro.equalsIgnoreCase(estActual)) {
+                    continue;
+                }
+            }
+
+            resultado.add(a);
+        }
+        return resultado;
+    }
+
     @Operation(summary = "Listar todos los activos fijos", tags = {"1. Activos Fijos"})
     @GetMapping("/activos")
     public List listarActivos() {
@@ -36,6 +99,7 @@ public class VsiafModulosController {
         activos.add(activo);
         return activo;
     }
+
     @Operation(summary = "Modificar activo fijo por código", tags = {"1. Activos Fijos"})
     @PutMapping("/activos/{codigo}")
     public ResponseEntity<?> actualizarActivo(@PathVariable String codigo, @RequestBody Map<String, Object> datos) {
